@@ -1,0 +1,199 @@
+---
+title: "test"
+---
+
+```markdown
+# BWDC Product Team 2026 — Interactive Roadmap Documentation
+
+This document describes what the `index.html` file does: a single-page, interactive Gantt-style roadmap for the BWDC Product Team’s 2026 initiatives.
+
+---
+
+## Overview
+
+The page is a **standalone HTML file** (no build step) that provides:
+
+- **Gantt view**: Timeline of initiatives with bars, milestones, and dependency arrows
+- **Workload view**: Per-person monthly load across initiatives
+- **Filtering** by team (All, Product-Led, + Data, + Growth, + Comms)
+- **Critical path** highlight toggle
+- **Expandable rows** with activities, assignees, and comments
+- **Drag-and-drop** to move bars and milestones; **resize handles** to change bar length
+- **Persistence** of progress, dates, assignees, and comments in `localStorage`
+
+---
+
+## Page Structure
+
+### 1. Header
+
+- **Title**: “BWDC Product Team *2026* Roadmap”
+- **Subtitle**: “Interactive Gantt · Click row to expand · Drag bars to reschedule”
+- **Legend**: Product-Led (teal), Cross-Functional (gold), Supporting (sage), Milestone (diamond), Critical Path (red)
+
+### 2. Toolbar
+
+- **Filter buttons**: `All`, `Product-Led`, `+ Data`, `+ Growth`, `+ Comms` — filter initiatives by team/group
+- **View buttons**: `Gantt` (default), `Workload`
+- **Critical Path** checkbox: when on, only initiatives marked `critical: true` are visually emphasized (red border, special bar style)
+- **Overall progress**: bar and percentage of all activities marked done across initiatives
+
+### 3. Gantt View (main content)
+
+- **Left sidebar** (sticky): Initiative names, leads, progress bars, assignee chips. Clicking a row expands/collapses the activities dropdown.
+- **Right area**: Month columns (Jan–Dec), timeline bars, milestone diamonds, “TODAY” vertical line, dependency arrows (SVG).
+
+### 4. Workload View
+
+- Shown when “Workload” is selected. Lists each assignee with:
+  - Avatar (initials, color by name)
+  - Initiative count and tags
+  - 12-month bar chart of how many initiatives they’re on per month (with color coding for load)
+
+---
+
+## Data Model
+
+### Initiatives (`initiatives` array)
+
+Each initiative has:
+
+| Field        | Description |
+|-------------|-------------|
+| `id`        | Unique string (e.g. `'ed-launch'`) |
+| `group`     | One of `'product-led'`, `'supporting-data'`, `'supporting-growth'`, `'supporting-comms'` |
+| `name`      | Display name |
+| `lead`      | Lead person name |
+| `color`     | Hex color for bar and accents |
+| `start`     | Start month index (0–11) |
+| `end`       | End month index (1–12) |
+| `team`      | Array of team tags: `'product'`, `'data'`, `'growth'`, `'comms'`, `'ops'` |
+| `milestones`| Array of `{ month, label }` for diamond markers |
+| `deps`      | Array of initiative `id`s this one depends on (for arrows) |
+| `critical`  | Boolean; when “Critical Path” is on, these get special styling |
+| `activities`| Array of activity objects (see below) |
+| `assignees` | Array of names |
+| `comments`  | Array of `{ author, text, time }` |
+
+### Activities
+
+Each activity has:
+
+- `id`, `text`, `done` (boolean), optional `milestone` (boolean), optional `deprioritized` (boolean)
+
+Deprioritized activities are excluded from progress and shown muted; they can be “Restore”d.
+
+### Groups (`GROUPS` array)
+
+Defines the four groups (Product-Led, Supporting Data/Growth/Comms) with `id`, `label`, and `color` for the sidebar group headers and bar row stripes.
+
+---
+
+## Constants and Layout
+
+- **`MONTHS`**: `['Jan','Feb',…,'Dec']`
+- **`MW`**: 90 — width in pixels per month for the timeline
+- **`TODAY_M`**: 1 — month index used for the “TODAY” line (February in the code)
+
+---
+
+## State and Persistence
+
+### In-memory state
+
+- **`collapsed`**: which group ids are collapsed (sidebar + bar rows hidden)
+- **`expanded`**: which initiative ids have the activities dropdown open
+- **`activeFilter`**: `'all'` or `'product'` or `'data'` / `'growth'` / `'comms'`
+- **`showCritical`**: whether Critical Path highlighting is on
+- **`dragState`** / **`resizeState`** / **`msDragState`**: active drag/resize/milestone-drag state
+
+### LocalStorage (`bwdc_gantt_v2`)
+
+A single JSON object is saved with:
+
+- **`activities`**: per initiative id, array of `{ done, deprioritized }` for each activity
+- **`assignees`**: per initiative id, array of names
+- **`comments`**: per initiative id, array of comment objects
+- **`starts`** / **`ends`**: per initiative id, start/end month indices
+- **`milestones`**: per initiative id, array of `{ month, label }`
+
+**`saveState()`** writes this object; **`loadState()`** reads it and applies to `initiatives` on load. So progress, dates, assignees, comments, and milestone positions survive refresh.
+
+---
+
+## Main Functions
+
+### Render pipeline
+
+- **`render()`**: Calls `renderMonths()`, `renderRows()`, `updateOverall()`.
+- **`renderMonths()`**: Fills the month header row and sets its min-width from `MONTHS.length * MW`.
+- **`renderRows()`**: Builds sidebar and bar area: for each group, group header row + for each initiative in that group (if not filtered out) a sidebar row (name, lead, progress, assignees, expandable dropdown) and a bar row (grid, bar, progress overlay, resize handles, milestone diamonds). Then calls `drawDeps()` and `setupDragResize()`.
+
+### Dropdown (activities panel)
+
+- **`renderDropdown(init)`**: Builds the expandable panel HTML: section title with progress, list of activities (checkboxes, “Milestone” badge, Deprioritize/Restore), dependency note, assignee editor (tags + add/remove), comments list and add-comment form.
+- **`toggleExpand(id)`**: Toggles `expanded[id]`, open/close dropdown, chevron rotation, and the small “barexp” row under the bar.
+- **`toggleAct(initId, actId, e)`**: Toggles `done` on an activity (ignored if deprioritized), updates DOM and progress, then `updateProgressBar(init)` and `saveState()`.
+- **`toggleDeprioritize(initId, actId, e)`**: Toggles `deprioritized`; if deprioritized, sets `done = false`. Then `refreshDropdown(initId)`, `updateProgressBar(init)`, `saveState()`.
+- **`refreshDropdown(initId)`**: Re-renders the dropdown content for that initiative while keeping open/closed state.
+- **`updateProgressBar(init)`**: Updates the sidebar progress fill and percentage, the bar’s progress overlay, and the overall summary bar.
+
+### Assignees and comments
+
+- **`addAssignee(initId, e)`** / **`removeAssignee(initId, name, e)`**: Update `init.assignees`, refresh dropdown and sidebar chips, `saveState()`.
+- **`addComment(initId, e)`**: Reads author and text (max 200 chars), appends to `init.comments` with a formatted time, re-renders comment list and counter, clears input, `saveState()`.
+- **`onCommentInput(initId, ta)`**: Enforces 200-char limit, updates “0/200” counter and warn/over class, enables/disables Post, and auto-expands textarea height.
+
+### Filtering and views
+
+- **`matchesFilter(init)`**: Returns true for “All”; for “Product-Led” checks `group === 'product-led'`; for Data/Growth/Comms checks `init.team.includes(team)`.
+- **`toggleGroup(id)`**: Toggles `collapsed[id]`, then `render()`.
+- **`filterTeam(team, btn)`**: Sets `activeFilter`, updates toolbar button active state, `render()`.
+- **`toggleCritical(cb)`**: Sets `showCritical` from checkbox, toggles toolbar “Critical Path” active style, `render()`.
+- **`switchView(view, btn)`**: Switches between Gantt and Workload; when Workload is selected, calls **`renderWorkload()`**.
+
+### Workload view
+
+- **`renderWorkload()`**: Aggregates by assignee: for each person, counts initiatives and per-month load (months where that person is an assignee and the initiative spans that month). Renders a card per person with avatar, name, initiative count, initiative tags, and a 12-month bar chart. Bar height is proportional to load; color reflects load (e.g. teal/gold/red). Respects current filter via `matchesFilter`.
+
+### Dependencies
+
+- **`drawDeps()`**: Removes existing `.dep-svg`, then for each initiative that has `deps` and is visible, finds the bar rows for source and target. Draws an SVG path (curve) and arrowhead from end of source bar to start of target bar. Uses “critical-dep” class when both initiatives are critical and `showCritical` is on.
+
+### Drag and resize
+
+- **`setupDragResize()`**: Attaches `mousedown` to each `.gantt-bar`, `.resize-handle`, and `.milestone-diamond`.
+- **Bar drag** (`onBarMousedown` → `onDragMove` → `onDragUp`): Moves the bar horizontally; converts pixel delta to month delta and clamps start/end to 0–12. Updates `init.start`/`init.end` and bar position; on mouseup saves state and redraws dependency arrows.
+- **Resize** (`onResizeMousedown` → `onResizeMove` → `onResizeUp`): Left or right handle changes `init.start` or `init.end` (minimum 1-month duration), updates bar position; on mouseup saves and redraws deps.
+- **Milestone drag** (`onMilestoneMousedown` → `onMilestoneDragMove` → `onMilestoneDragUp`): Moves one milestone diamond along the timeline; updates `init.milestones[msIdx].month` and `.label` (e.g. “Mar: …”) and tooltip; on mouseup saves state.
+
+### Utilities
+
+- **`getPct(init)`**: Percentage of non-deprioritized activities that are done (0–100).
+- **`updateOverall()`**: Global done/total activity percentage; updates `#overallBar` width and `#overallPct` text.
+- **`escHtml(s)`**: Escapes HTML to avoid XSS in comments/names.
+- **`linkifyComment(s)`**: Wraps URLs in `<a href="..." target="_blank">` in comment text.
+
+### Initialization
+
+- **`loadState()`** runs first to restore saved data into `initiatives`.
+- **`render()`** runs next to build the full Gantt and overall progress.
+
+---
+
+## Styling (CSS)
+
+- **Design tokens** in `:root`: cream/forest/teal/gold/rose/sage palettes, plus critical red and borders.
+- **Fonts**: Playfair Display (serif) for titles; DM Sans for body.
+- **Header**: Dark forest background, sticky, with legend.
+- **Toolbar**: Dark bar with gold bottom border, filter/view/critical toggle, overall progress.
+- **Gantt**: Sidebar (white, sticky left), month header, bar grid, bars with rounded corners and progress overlay, resize handles, milestone diamonds (rotated square, tooltip on hover), today line, dependency SVG.
+- **Activities dropdown**: Expandable panel with checkboxes, badges, assignee tags, comment list and input (with 200-char counter).
+- **Workload**: Cards with avatar, name, initiative tags, and 12-column month bars.
+
+---
+
+## Summary
+
+The `index.html` file implements a full **interactive product roadmap**: Gantt and workload views, team filters, critical path, expandable activities with checkboxes and deprioritization, assignee management, comments with linkified URLs, and drag/resize for bars and milestones. All editable state is persisted in `localStorage` under the key `bwdc_gantt_v2`.
+```
